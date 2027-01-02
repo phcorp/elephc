@@ -13,7 +13,7 @@ mod offset_warning;
 mod concat;
 mod str_append;
 pub(crate) mod concat_scratch;
-mod strbuf;
+pub(super) mod strbuf;
 mod ftoa;
 mod php_num_scan;
 mod str_eq;
@@ -130,6 +130,7 @@ mod sprintf_pack_mixed;
 mod sprintf_x86_64;
 mod vsprintf;
 mod md5;
+mod crypt;
 mod sha1;
 mod crc32;
 pub(crate) mod ctype;
@@ -385,6 +386,7 @@ pub use sprintf_pack_mixed::emit_sprintf_pack_mixed;
 pub use vsprintf::emit_vsprintf;
 /// Emit sprintf formatting helper.
 pub use md5::emit_md5;
+pub use crypt::emit_crypt;
 /// Emit MD5 hash helper.
 pub use sha1::emit_sha1;
 /// Emit CRC-32 checksum helper.
