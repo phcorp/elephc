@@ -885,6 +885,8 @@ pub enum RuntimeFnId {
     /// Allocation-free `strlen(mb_regex_set_options(...))` for the previous option string.
     MbRegexSetOptionsLen,
     Md5,
+    /// `crypt()`: the hash its salt names, computed by the crypto bridge.
+    Crypt,
     NumberFormat,
     Ord,
     ParseUrl,
@@ -1102,6 +1104,9 @@ pub enum RuntimeFnId {
     Syslog,
     /// `closelog()`: closes the system logger and frees the kept prefix.
     Closelog,
+    /// `mail()`: checks and cleans the message's parts, logs the call and pipes the message to the
+    /// `sendmail_path` command.
+    Mail,
     Gmdate,
     Gmmktime,
     Header,
@@ -1761,8 +1766,8 @@ impl RuntimeFnId {
             }
             // `cli_get_process_title()` boxes its `?string`.
             RuntimeFnId::CliGetProcessTitle => sig.return_type = PhpType::Mixed,
-            // `openlog()` and `syslog()` bind every parameter the same way.
-            RuntimeFnId::Openlog | RuntimeFnId::Syslog => {
+            // `openlog()`, `syslog()` and `mail()` bind every parameter the same way.
+            RuntimeFnId::Openlog | RuntimeFnId::Syslog | RuntimeFnId::Mail => {
                 for index in 0..sig.params.len() {
                     set_callable_param_type(sig, index, PhpType::Mixed);
                     if let Some(type_expr) = sig.param_type_exprs.get_mut(index) {
@@ -1794,6 +1799,7 @@ impl RuntimeFnId {
                 | RuntimeFnId::CliSetProcessTitle
                 | RuntimeFnId::Openlog
                 | RuntimeFnId::Syslog
+                | RuntimeFnId::Mail
                 | RuntimeFnId::ParseIniString
                 | RuntimeFnId::ParseIniFile
                 | RuntimeFnId::HighlightString
@@ -1831,6 +1837,7 @@ impl RuntimeFnId {
                 | RuntimeFnId::Openlog
                 | RuntimeFnId::Syslog
                 | RuntimeFnId::GetBrowser
+                | RuntimeFnId::Mail
         )
     }
 
@@ -2069,6 +2076,7 @@ impl RuntimeFnId {
             RuntimeFnId::Log2 |
             RuntimeFnId::Long2ip |
             RuntimeFnId::Md5 |
+            RuntimeFnId::Crypt |
             RuntimeFnId::NumberFormat |
             RuntimeFnId::Octdec |
             RuntimeFnId::Ord |
@@ -2580,8 +2588,9 @@ impl RuntimeFnId {
                 )
             }
             // `dir()` binds its `string` by PHP's rules, which may run `__toString()`, and opens
-            // through a user stream wrapper's `dir_opendir()`: both are user code.
-            RuntimeFnId::Dir => crate::ir::Effects::from_bits_retain(
+            // through a user stream wrapper's `dir_opendir()`: both are user code. `mail()` binds
+            // its strings the same way, then logs and runs the sendmail command.
+            RuntimeFnId::Dir | RuntimeFnId::Mail => crate::ir::Effects::from_bits_retain(
                 crate::ir::Effects::all().bits()
                     & !crate::ir::Effects::REFCOUNT_OP.bits()
                     & !crate::ir::Effects::BLOCKING_IO.bits()
@@ -3133,6 +3142,7 @@ impl RuntimeFnId {
             | RuntimeFnId::MbCheckEncoding
             | RuntimeFnId::MbPreferredMimeName
             | RuntimeFnId::Md5
+            | RuntimeFnId::Crypt
             | RuntimeFnId::Sha1
             | RuntimeFnId::StreamSocketEnableCrypto => MonitoringPolicy::GenericTiming,
             _ => MonitoringPolicy::Unspecified,
@@ -3326,6 +3336,7 @@ impl RuntimeFnId {
             | RuntimeFnId::MbCheckEncoding
             | RuntimeFnId::MbPreferredMimeName => &[BuiltinRequirement::Bridge("elephc_mbstring")],
             RuntimeFnId::Md5 => &[BuiltinRequirement::Bridge("elephc_crypto")],
+            RuntimeFnId::Crypt => &[BuiltinRequirement::Bridge("elephc_crypto")],
             RuntimeFnId::Sha1 => &[BuiltinRequirement::Bridge("elephc_crypto")],
             RuntimeFnId::StreamSocketEnableCrypto => &[BuiltinRequirement::Bridge("elephc_tls")],
             _ => &[],
@@ -3414,6 +3425,7 @@ impl RuntimeFnId {
     /// `Flush` likewise takes nothing and returns null.
     /// The escapers take one string and throw only `ValueError`s their wrapper already raises,
     /// so `foreach (['escapeshellarg', 'escapeshellcmd'] as $f) { $f($s); }` reaches them too.
+    /// `Crypt` takes two strings and returns a string, which its wrapper passes through.
     pub const fn runtime_callable_supported(self) -> bool {
         if matches!(self, Self::MbEreg | Self::MbEregi | Self::MbParseStr | Self::ParseStr) { return false; }
         if self.uses_mbstring_runtime() { return true; }
@@ -3474,6 +3486,7 @@ impl RuntimeFnId {
                 | RuntimeFnId::Openlog
                 | RuntimeFnId::Syslog
                 | RuntimeFnId::Closelog
+                | RuntimeFnId::Mail
                 | RuntimeFnId::MemoryGetAllocations
                 | RuntimeFnId::MemoryGetFrees
                 | RuntimeFnId::MemoryGetPeakUsage
@@ -3485,6 +3498,7 @@ impl RuntimeFnId {
                 | RuntimeFnId::Addcslashes
                 | RuntimeFnId::EscapeShellArg
                 | RuntimeFnId::EscapeShellCmd
+                | RuntimeFnId::Crypt
         )
     }
 
@@ -3551,6 +3565,7 @@ impl RuntimeFnId {
             | RuntimeFnId::Dl
             | RuntimeFnId::GetCfgVar
             | RuntimeFnId::IniParseQuantity
+            | RuntimeFnId::Crypt
             | RuntimeFnId::SetIncludePath => source.is_none_or(|ty| matches!(ty, PhpType::Str)),
             // These wrappers take their arguments as `mixed` and bind them by php's parameter
             // rules (`set_time_limit()`'s `int`, the `string`, `bool` and `int` of
@@ -3570,6 +3585,7 @@ impl RuntimeFnId {
             | RuntimeFnId::CliSetProcessTitle
             | RuntimeFnId::Openlog
             | RuntimeFnId::Syslog
+            | RuntimeFnId::Mail
             | RuntimeFnId::ParseIniString
             | RuntimeFnId::ParseIniFile
             | RuntimeFnId::HighlightString
@@ -3883,6 +3899,8 @@ impl RuntimeFnId {
                 | RuntimeFnId::Openlog
                 | RuntimeFnId::Syslog
                 | RuntimeFnId::Closelog
+                // `mail()` answers whether the command took the message.
+                | RuntimeFnId::Mail
                 // `assert()` and the zend.assertions guard answer a bare boolean.
                 | RuntimeFnId::Assert
                 | RuntimeFnId::ElephcAssertionsEnabled
@@ -4439,6 +4457,8 @@ impl RuntimeFnId {
                 // 70 KB subject on every call.
                 | RuntimeFnId::Md5
                 | RuntimeFnId::Sha1
+                // `crypt()` copies the bridge's answer into a new string.
+                | RuntimeFnId::Crypt
                 // The formatters write into concat storage, and the literal `"%s"` shortcut
                 // copies its string operand, so no result aliases the format or a value. The
                 // default `MayAliasArguments` bucket suppressed the release of owned operands:
@@ -5116,6 +5136,7 @@ impl RuntimeFnId {
             RuntimeFnId::MbRegexSetOptions => "mb_regex_set_options",
             RuntimeFnId::MbRegexSetOptionsLen => "mb_regex_set_options_len",
             RuntimeFnId::Md5 => "md5",
+            RuntimeFnId::Crypt => "crypt",
             RuntimeFnId::NumberFormat => "number_format",
             RuntimeFnId::Octdec => "octdec",
             RuntimeFnId::Ord => "ord",
@@ -5255,6 +5276,7 @@ impl RuntimeFnId {
             RuntimeFnId::Openlog => "openlog",
             RuntimeFnId::Syslog => "syslog",
             RuntimeFnId::Closelog => "closelog",
+            RuntimeFnId::Mail => "mail",
             RuntimeFnId::Gmdate => "gmdate",
             RuntimeFnId::Gmmktime => "gmmktime",
             RuntimeFnId::Header => "header",

@@ -398,6 +398,10 @@ mod memory_metrics;
 mod time_limit;
 #[path = "error_tests/locale_info.rs"]
 mod locale_info;
+#[path = "error_tests/crypt.rs"]
+mod crypt;
+#[path = "error_tests/mail.rs"]
+mod mail;
 #[path = "error_tests/process_info.rs"]
 mod process_info;
 #[path = "error_tests/time_sleep.rs"]

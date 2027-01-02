@@ -68,7 +68,7 @@ pub(crate) use compression::{
     lower_gzcompress, lower_gzdeflate, lower_gzinflate, lower_gzuncompress,
 };
 pub(crate) use hash::{
-    lower_crc32, lower_hash, lower_hash_algos, lower_hash_copy, lower_hash_equals,
+    lower_crc32, lower_crypt, lower_hash, lower_hash_algos, lower_hash_copy, lower_hash_equals,
     lower_hash_final, lower_hash_hmac, lower_hash_init, lower_hash_update,
     lower_md5, lower_sha1,
 };
@@ -90,6 +90,7 @@ pub(crate) use search::{
     lower_substr_replace,
 };
 pub(crate) use standard::{
+    emit_escapeshell_errors,
     lower_convert_uudecode, lower_escapeshell, lower_htmlspecialchars_decode, lower_levenshtein, lower_str_shuffle,
     lower_similar_text, lower_str_step, lower_string_with_limit, lower_strcoll, lower_strnatcmp, lower_get_html_translation_table, lower_strtok, lower_unpack,
     lower_version_compare,
